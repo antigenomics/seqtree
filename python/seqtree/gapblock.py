@@ -51,12 +51,12 @@ from ._core import gapblock_paired_topk_batch as _gapblock_paired_topk_batch
 from ._core import gapblock_paired_count_batch as _gapblock_paired_count_batch
 from ._core import gapblock_paired_sum_count_batch as _gapblock_paired_sum_count_batch
 
-from ._core import gapblock_grouped_count_batch as _gapblock_grouped_count_batch, _GroupedGeometry
+from ._core import gapblock_grouped_count_batch as _gapblock_grouped_count_batch, _GroupedGeometry, RankedNeighborhood
 
 __all__ = [
     "gapblock_score", "score_matrix", "ball_batch", "group_audit_batch", "topk_batch", "count_batch", "paired_topk_batch", "paired_count_batch", "paired_sum_count_batch", "deletion_variants", "central_prior", "profile_prior",
     "frame_prior", "positions_prior", "embed_in_frame", "gap_cost", "GapBlockIndex", "ScoreMatrix",
-    "IslandProfile", "PairedFeatureOffsets", "grouped_count_batch", "grouped_paired_sum_count_batch",
+    "IslandProfile", "PairedFeatureOffsets", "RankedNeighborhood", "grouped_count_batch", "grouped_paired_sum_count_batch",
 ]
 
 #: A prior value large enough that no layout carrying it can ever win, yet small enough that

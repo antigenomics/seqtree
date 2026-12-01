@@ -1,5 +1,6 @@
 #include "seqtree/seqtree.hpp"
 #include "seqtree/kmer_index.hpp"
+#include "seqtree/ranked_neighborhood.hpp"
 #include "seqtree/text_index.hpp"
 
 #include <nanobind/nanobind.h>
@@ -12,6 +13,7 @@
 #include <nanobind/stl/vector.h>
 
 #include <algorithm>
+#include <cstring>
 #include <exception>
 #include <optional>
 #include <string>
@@ -349,6 +351,49 @@ PyType_Slot kCountBufferSlots[] = {
     {Py_bf_getbuffer,(void*)count_buffer_getbuffer},
     {Py_bf_releasebuffer,(void*)release_view},{0,nullptr}
 };
+
+struct RankedBlock {
+    std::vector<double> data;
+    size_t rows, slots;
+};
+
+int ranked_block_getbuffer(PyObject* obj, Py_buffer* view, int flags) {
+    if (flags & PyBUF_WRITABLE) {
+        PyErr_SetString(PyExc_BufferError, "ranked neighborhood blocks are read-only");
+        return -1;
+    }
+    const auto* block = nb::inst_ptr<RankedBlock>(obj);
+    const Py_ssize_t shape[] = {Py_ssize_t(block->rows), Py_ssize_t(block->slots), 5};
+    const Py_ssize_t strides[] = {Py_ssize_t(sizeof(double) * 5 * block->slots),
+                                  Py_ssize_t(sizeof(double) * 5), Py_ssize_t(sizeof(double))};
+    fill_view(obj, view, flags, const_cast<double*>(block->data.data()), 3, shape, strides, sizeof(double), "d");
+    return 0;
+}
+
+PyType_Slot kRankedBlockSlots[] = {
+    {Py_bf_getbuffer, (void*)ranked_block_getbuffer},
+    {Py_bf_releasebuffer, (void*)release_view},
+    {0, nullptr}
+};
+
+RankedBlock reduce_ranked(const RankedNeighborhood& reducer, const nb::object& distances,
+                          bool distinct, double taper_unit, int threads, size_t max_result_bytes) {
+    struct DistanceView {
+        Py_buffer view{};
+        ~DistanceView() { if (view.obj) PyBuffer_Release(&view); }
+    } buffer;
+    auto& view = buffer.view;
+    if (PyObject_GetBuffer(distances.ptr(), &view, PyBUF_C_CONTIGUOUS | PyBUF_FORMAT) < 0)
+        throw nb::python_error();
+    if (view.ndim != 2 || view.itemsize != sizeof(double) || std::strcmp(view.format, "d") != 0 ||
+            reinterpret_cast<uintptr_t>(view.buf) % alignof(double))
+        throw nb::value_error("distances must be a C-contiguous aligned float64 matrix");
+    const auto rows = size_t(view.shape[0]), columns = size_t(view.shape[1]);
+    const std::span data(static_cast<const double*>(view.buf), size_t(view.len) / sizeof(double));
+    nb::gil_scoped_release release;
+    return {reducer.reduce(data, rows, columns, distinct, taper_unit, threads, max_result_bytes),
+            rows, reducer.rank_offsets().back()};
+}
 
 // A read-only 1-D typed window onto memory a TextResult owns. Same reasoning as ScoreMatrix:
 // seqtree has no runtime dependencies, so the way out is the buffer protocol, not an ndarray.
@@ -929,6 +974,32 @@ NB_MODULE(_core, m) {
     nb::class_<PairedFeatureOffsets>(m, "PairedFeatureOffsets", "Immutable factored paired-feature offsets; validated by each batch.")
         .def(nb::init<std::vector<std::vector<int32_t>>, std::vector<std::vector<int32_t>>, std::vector<std::vector<int32_t>>, double, int32_t>(),
              nb::arg("query_codes"), nb::arg("reference_codes"), nb::arg("costs"), nb::arg("weight")=1.0, nb::arg("scale")=1);
+
+    nb::class_<RankedBlock>(m, "_RankedBlock", nb::type_slots(kRankedBlockSlots));
+    nb::class_<RankedNeighborhood>(m, "RankedNeighborhood", R"doc(
+Prepare aligned target and competitor pools of strictly increasing reference indices.
+Supply optional per-key weights as already normalized masses, or None for a uniform pool.
+Target width fixes the maximum of one and ceil(log(width)) ranks, or zero for an empty target.
+)doc")
+        .def(nb::init<RankedNeighborhood::Pools, RankedNeighborhood::Pools, RankedNeighborhood::Weights,
+                     RankedNeighborhood::Weights>(),
+             nb::arg("targets"), nb::arg("controls"), nb::kw_only(),
+             nb::arg("target_weights") = RankedNeighborhood::Weights{},
+             nb::arg("control_weights") = RankedNeighborhood::Weights{})
+        .def_prop_ro("rank_offsets", &RankedNeighborhood::rank_offsets,
+                     "Prefix offsets for each target's fixed rank slots.")
+        .def("reduce", &reduce_ranked, nb::arg("distances"), nb::kw_only(), nb::arg("distinct") = false,
+             nb::arg("taper_unit") = 0., nb::arg("threads") = 0,
+             nb::arg("max_result_bytes") = size_t(64) * 1024 * 1024, R"doc(
+Reduce one C-contiguous aligned float64 query-by-reference distance block.
+Positive infinity masks a key and preserves its fixed pool exposure.
+Return a read-only float64 buffer of shape (queries, rank_offsets[-1], 5), with
+fields radius, inclusive target count, target distance sum, target mass, and control mass.
+Unused ranks have infinite radius and zero aggregate fields.
+Distinct mode visits each occupied radius once; otherwise tied key ranks repeat.
+A positive taper unit extends both masses linearly to zero two units beyond the radius.
+Counts and sums remain inclusive and unweighted in both cases.
+)doc");
 
     m.def("gapblock_matrix", &py_gapblock_matrix, nb::arg("queries"), nb::arg("refs"),
           nb::arg("alphabet") = "aa", nb::arg("matrix") = std::nullopt, nb::arg("gap_open") = 1,

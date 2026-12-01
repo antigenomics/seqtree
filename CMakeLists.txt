@@ -27,6 +27,7 @@ add_library(seqtree_core STATIC
   src/engine_seqtrie.cpp
   src/searcher.cpp
   src/gapblock.cpp
+  src/ranked_neighborhood.cpp
   src/pairwise.cpp
   src/alignment_max.cpp
   src/distance.cpp
