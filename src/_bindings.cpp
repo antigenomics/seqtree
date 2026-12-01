@@ -376,23 +376,65 @@ PyType_Slot kRankedBlockSlots[] = {
     {0, nullptr}
 };
 
+struct DoubleMatrixView {
+    Py_buffer view{};
+    explicit DoubleMatrixView(const nb::object& matrix) {
+        if (PyObject_GetBuffer(matrix.ptr(), &view, PyBUF_C_CONTIGUOUS | PyBUF_FORMAT) < 0)
+            throw nb::python_error();
+    }
+    ~DoubleMatrixView() { PyBuffer_Release(&view); }
+
+    std::span<const double> values() const {
+        if (view.ndim != 2 || view.itemsize != sizeof(double) || std::strcmp(view.format, "d") != 0 ||
+                reinterpret_cast<uintptr_t>(view.buf) % alignof(double))
+            throw nb::value_error("expected a C-contiguous aligned float64 matrix");
+        return {static_cast<const double*>(view.buf), size_t(view.len) / sizeof(double)};
+    }
+};
+
 RankedBlock reduce_ranked(const RankedNeighborhood& reducer, const nb::object& distances,
-                          bool distinct, double taper_unit, int threads, size_t max_result_bytes) {
-    struct DistanceView {
-        Py_buffer view{};
-        ~DistanceView() { if (view.obj) PyBuffer_Release(&view); }
-    } buffer;
-    auto& view = buffer.view;
-    if (PyObject_GetBuffer(distances.ptr(), &view, PyBUF_C_CONTIGUOUS | PyBUF_FORMAT) < 0)
-        throw nb::python_error();
-    if (view.ndim != 2 || view.itemsize != sizeof(double) || std::strcmp(view.format, "d") != 0 ||
-            reinterpret_cast<uintptr_t>(view.buf) % alignof(double))
-        throw nb::value_error("distances must be a C-contiguous aligned float64 matrix");
-    const auto rows = size_t(view.shape[0]), columns = size_t(view.shape[1]);
-    const std::span data(static_cast<const double*>(view.buf), size_t(view.len) / sizeof(double));
+                          bool distinct, double taper_unit, int threads, size_t max_result_bytes,
+                          const std::vector<uint64_t>& query_identity,
+                          const std::vector<uint64_t>& reference_identity, bool include_control_aggregates) {
+    DoubleMatrixView buffer(distances);
+    const auto data = buffer.values();
+    const auto rows = size_t(buffer.view.shape[0]), columns = size_t(buffer.view.shape[1]);
     nb::gil_scoped_release release;
-    return {reducer.reduce(data, rows, columns, distinct, taper_unit, threads, max_result_bytes),
+    return {reducer.reduce(data, rows, columns, distinct, taper_unit, threads, max_result_bytes,
+                           query_identity, reference_identity, include_control_aggregates),
             rows, reducer.rank_offsets().back()};
+}
+
+int control_bins_getbuffer(PyObject* obj, Py_buffer* view, int flags) {
+    if (flags & PyBUF_WRITABLE) {
+        PyErr_SetString(PyExc_BufferError, "control bins are read-only");
+        return -1;
+    }
+    const auto* bins = nb::inst_ptr<RankedNeighborhood::ControlBins>(obj);
+    const Py_ssize_t shape[] = {Py_ssize_t(bins->keys), Py_ssize_t(bins->queries)};
+    const Py_ssize_t strides[] = {Py_ssize_t(bins->queries), 1};
+    fill_view(obj, view, flags, const_cast<uint8_t*>(bins->data.data()), 2, shape, strides, 1, "B");
+    return 0;
+}
+
+PyType_Slot kControlBinsSlots[] = {
+    {Py_bf_getbuffer, (void*)control_bins_getbuffer},
+    {Py_bf_releasebuffer, (void*)release_view},
+    {0, nullptr}
+};
+
+RankedNeighborhood::ControlBins control_bins(const RankedNeighborhood& reducer, const nb::object& distances,
+        size_t group, const nb::object& radii, const std::vector<uint64_t>& query_identity,
+        const std::vector<uint64_t>& reference_identity, size_t max_result_bytes) {
+    DoubleMatrixView plane(distances), boundaries(radii);
+    const auto data = plane.values(), cuts = boundaries.values();
+    const auto rows = size_t(plane.view.shape[0]);
+    if (size_t(boundaries.view.shape[0]) != rows)
+        throw nb::value_error("radii rows must match distance rows");
+    nb::gil_scoped_release release;
+    return reducer.control_bins(data, rows, size_t(plane.view.shape[1]), group, cuts,
+                                size_t(boundaries.view.shape[1]), max_result_bytes,
+                                query_identity, reference_identity);
 }
 
 // A read-only 1-D typed window onto memory a TextResult owns. Same reasoning as ScoreMatrix:
@@ -975,6 +1017,7 @@ NB_MODULE(_core, m) {
         .def(nb::init<std::vector<std::vector<int32_t>>, std::vector<std::vector<int32_t>>, std::vector<std::vector<int32_t>>, double, int32_t>(),
              nb::arg("query_codes"), nb::arg("reference_codes"), nb::arg("costs"), nb::arg("weight")=1.0, nb::arg("scale")=1);
 
+    nb::class_<RankedNeighborhood::ControlBins>(m, "_ControlBins", nb::type_slots(kControlBinsSlots));
     nb::class_<RankedBlock>(m, "_RankedBlock", nb::type_slots(kRankedBlockSlots));
     nb::class_<RankedNeighborhood>(m, "RankedNeighborhood", R"doc(
 Prepare aligned target and competitor pools of strictly increasing reference indices.
@@ -982,23 +1025,40 @@ Supply optional per-key weights as already normalized masses, or None for a unif
 Target width fixes the maximum of one and ceil(log(width)) ranks, or zero for an empty target.
 )doc")
         .def(nb::init<RankedNeighborhood::Pools, RankedNeighborhood::Pools, RankedNeighborhood::Weights,
-                     RankedNeighborhood::Weights>(),
+                     RankedNeighborhood::Weights, RankedNeighborhood::ExactMasks, RankedNeighborhood::ExactMasks>(),
              nb::arg("targets"), nb::arg("controls"), nb::kw_only(),
              nb::arg("target_weights") = RankedNeighborhood::Weights{},
-             nb::arg("control_weights") = RankedNeighborhood::Weights{})
+             nb::arg("control_weights") = RankedNeighborhood::Weights{},
+             nb::arg("target_exact_masks") = RankedNeighborhood::ExactMasks{},
+             nb::arg("control_exact_masks") = RankedNeighborhood::ExactMasks{})
         .def_prop_ro("rank_offsets", &RankedNeighborhood::rank_offsets,
                      "Prefix offsets for each target's fixed rank slots.")
         .def("reduce", &reduce_ranked, nb::arg("distances"), nb::kw_only(), nb::arg("distinct") = false,
              nb::arg("taper_unit") = 0., nb::arg("threads") = 0,
-             nb::arg("max_result_bytes") = size_t(64) * 1024 * 1024, R"doc(
+             nb::arg("max_result_bytes") = size_t(64) * 1024 * 1024,
+             nb::arg("query_identity") = std::vector<uint64_t>{},
+             nb::arg("reference_identity") = std::vector<uint64_t>{},
+             nb::arg("include_control_aggregates") = true, R"doc(
 Reduce one C-contiguous aligned float64 query-by-reference distance block.
 Positive infinity masks a key and preserves its fixed pool exposure.
+The optional pool masks exclude flagged keys only when query and reference
+identity IDs are equal. The caller defines IDs from full sequence identities.
 Return a read-only float64 buffer of shape (queries, rank_offsets[-1], 5), with
 fields radius, inclusive target count, target distance sum, target mass, and control mass.
 Unused ranks have infinite radius and zero aggregate fields.
 Distinct mode visits each occupied radius once; otherwise tied key ranks repeat.
 A positive taper unit extends both masses linearly to zero two units beyond the radius.
 Counts and sums remain inclusive and unweighted in both cases.
+Set include_control_aggregates=False to leave the control mass field zero.
+)doc")
+        .def("control_bins", &control_bins, nb::arg("distances"), nb::arg("group"), nb::arg("radii"),
+             nb::kw_only(), nb::arg("query_identity") = std::vector<uint64_t>{},
+             nb::arg("reference_identity") = std::vector<uint64_t>{},
+             nb::arg("max_result_bytes") = size_t(64) * 1024 * 1024, R"doc(
+Return read-only uint8 (control key, query) ordinals for one prepared control pool.
+Radii are a C-contiguous float64 matrix with one sorted rank row per query.
+The ordinal is the first finite inclusive rank admitting the key, or 255
+for masked, infinite, or out-of-radius distances.
 )doc");
 
     m.def("gapblock_matrix", &py_gapblock_matrix, nb::arg("queries"), nb::arg("refs"),

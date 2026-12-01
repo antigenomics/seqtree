@@ -67,3 +67,58 @@ def test_ranked_neighborhood_matches_dense_pools():
         reducer.reduce(native[:, :3].copy())
     with pytest.raises(ValueError, match="increasing"):
         RankedNeighborhood([[1, 1]], [[]])
+
+
+def test_ranked_neighborhood_masks_exact_hits_per_pool():
+    # Key 0 is exact despite a nonzero distance. Key 2 has zero distance but is
+    # nonexact. The same key can be masked in one pool and retained in another.
+    distances = np.array([[0.7, 0.1, 0.0, 0.7], [0.2, 0.4, 0.0, 0.4]])
+    targets = [[0, 1, 2, 3], [0, 1]]
+    controls = [[0, 1], [1, 2, 3]]
+    target_masks = [[True, False, True, False], []]
+    control_masks = [[True, False], [True, False, True]]
+    query_identity = [2, 4]
+    reference_identity = [2, 4, 3, 4]
+    reducer = RankedNeighborhood(targets, controls, target_exact_masks=target_masks,
+                                 control_exact_masks=control_masks)
+    identity = dict(query_identity=query_identity, reference_identity=reference_identity)
+    for plane in (distances, distances * 10):
+        for distinct in (False, True):
+            for taper in (0, 0.3):
+                opts = dict(distinct=distinct, taper_unit=taper)
+                result = np.asarray(reducer.reduce(plane, **identity, **opts, threads=1))
+                parallel = np.asarray(reducer.reduce(plane, **identity, **opts, threads=4))
+                np.testing.assert_array_equal(result, parallel)
+                assert reducer.rank_offsets == [0, 2, 3]
+                for i, (start, stop) in enumerate(zip(reducer.rank_offsets, reducer.rank_offsets[1:])):
+                    # Expand overlapping pools independently and apply the dense mask.
+                    pool = targets[i] + controls[i]
+                    target = list(range(len(targets[i])))
+                    control = list(range(len(target), len(pool)))
+                    mask = ((target_masks[i] or [False] * len(target))
+                            + (control_masks[i] or [False] * len(control)))
+                    dense = plane[:, pool].copy(order="C")
+                    dense[np.equal.outer(query_identity, np.asarray(reference_identity)[pool])
+                          & np.asarray(mask)[None, :]] = np.inf
+                    expected = np.asarray(RankedNeighborhood([target], [control]).reduce(dense, **opts))
+                    np.testing.assert_array_equal(result[:, start:stop], expected)
+    with pytest.raises(ValueError, match="identity vectors aligned"):
+        reducer.reduce(distances)
+    with pytest.raises(ValueError, match="flag per key"):
+        RankedNeighborhood(targets, controls, target_exact_masks=[[True], []])
+
+
+def test_control_bins_preserve_fortran_membership_and_exact_masks():
+    distances = np.array([[0.7, 0.1, 0.0, np.inf], [0.2, 0.4, 0.0, 0.4]])
+    radii = np.array([[0.1, 0.1, np.inf], [0.0, 0.4, 0.4]])
+    reducer = RankedNeighborhood([[0, 1, 2, 3]], [[0, 1, 2, 3]],
+                                 control_exact_masks=[[True, False, True, True]])
+    identity = dict(query_identity=[2, 4], reference_identity=[2, 4, 3, 4])
+    bins = np.asarray(reducer.control_bins(distances, 0, radii, **identity)).T
+    assert bins.flags.f_contiguous and not bins.flags.writeable
+    assert bins.dtype == np.uint8
+    np.testing.assert_array_equal(bins, [[255, 0, 0, 255], [1, 1, 0, 255]])
+    reduced = np.asarray(reducer.reduce(distances, **identity, include_control_aggregates=False))
+    assert not reduced[:, :, 4].any()
+    with pytest.raises(ValueError, match="byte budget"):
+        reducer.control_bins(distances, 0, radii, **identity, max_result_bytes=7)
