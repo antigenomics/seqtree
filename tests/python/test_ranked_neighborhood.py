@@ -106,3 +106,19 @@ def test_ranked_neighborhood_masks_exact_hits_per_pool():
         reducer.reduce(distances)
     with pytest.raises(ValueError, match="flag per key"):
         RankedNeighborhood(targets, controls, target_exact_masks=[[True], []])
+
+
+def test_control_bins_preserve_fortran_membership_and_exact_masks():
+    distances = np.array([[0.7, 0.1, 0.0, np.inf], [0.2, 0.4, 0.0, 0.4]])
+    radii = np.array([[0.1, 0.1, np.inf], [0.0, 0.4, 0.4]])
+    reducer = RankedNeighborhood([[0, 1, 2, 3]], [[0, 1, 2, 3]],
+                                 control_exact_masks=[[True, False, True, True]])
+    identity = dict(query_identity=[2, 4], reference_identity=[2, 4, 3, 4])
+    bins = np.asarray(reducer.control_bins(distances, 0, radii, **identity)).T
+    assert bins.flags.f_contiguous and not bins.flags.writeable
+    assert bins.dtype == np.uint8
+    np.testing.assert_array_equal(bins, [[255, 0, 0, 255], [1, 1, 0, 255]])
+    reduced = np.asarray(reducer.reduce(distances, **identity, include_control_aggregates=False))
+    assert not reduced[:, :, 4].any()
+    with pytest.raises(ValueError, match="byte budget"):
+        reducer.control_bins(distances, 0, radii, **identity, max_result_bytes=7)

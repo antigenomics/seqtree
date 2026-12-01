@@ -25,7 +25,17 @@ public:
     std::vector<double> reduce(std::span<const double> distances, size_t rows, size_t columns,
                               bool distinct, double taper_unit, int threads, size_t max_result_bytes,
                               std::span<const uint64_t> query_identity = {},
-                              std::span<const uint64_t> reference_identity = {}) const;
+                              std::span<const uint64_t> reference_identity = {},
+                              bool include_control_aggregates = true) const;
+
+    struct ControlBins {
+        std::vector<uint8_t> data;
+        size_t keys, queries;
+    };
+    ControlBins control_bins(std::span<const double> distances, size_t rows, size_t columns,
+                             size_t group, std::span<const double> radii, size_t ranks,
+                             size_t max_result_bytes, std::span<const uint64_t> query_identity = {},
+                             std::span<const uint64_t> reference_identity = {}) const;
 
 private:
     Pools targets_, controls_;

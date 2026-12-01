@@ -101,7 +101,8 @@ RankedNeighborhood::RankedNeighborhood(Pools targets, Pools controls, Weights ta
 std::vector<double> RankedNeighborhood::reduce(std::span<const double> distances, size_t rows, size_t columns,
                                                bool distinct, double taper_unit, int threads,
                                                size_t max_result_bytes, std::span<const uint64_t> query_identity,
-                                               std::span<const uint64_t> reference_identity) const {
+                                               std::span<const uint64_t> reference_identity,
+                                               bool include_control_aggregates) const {
     if ((columns && rows > distances.size() / columns) || rows * columns != distances.size())
         throw std::invalid_argument("distance block shape does not match its values");
     if (columns < min_columns_) throw std::invalid_argument("distance block has too few reference columns");
@@ -145,8 +146,9 @@ std::vector<double> RankedNeighborhood::reduce(std::span<const double> distances
             bins.assign(radii.size() * (fields + (taper_unit ? 2 : 0)), 0);
             add_pool(row, targets_[g], target_weights_[g], radii, bins, true, taper_unit,
                      target_exact_masks_[g], query_id, reference_identity);
-            add_pool(row, controls_[g], control_weights_[g], radii, bins, false, taper_unit,
-                     control_exact_masks_[g], query_id, reference_identity);
+            if (include_control_aggregates)
+                add_pool(row, controls_[g], control_weights_[g], radii, bins, false, taper_unit,
+                         control_exact_masks_[g], query_id, reference_identity);
 
             for (size_t i = 0; i < radii.size(); ++i) {
                 bins[i * fields] = radii[i];
@@ -169,6 +171,45 @@ std::vector<double> RankedNeighborhood::reduce(std::span<const double> distances
         }
     });
     return output;
+}
+
+RankedNeighborhood::ControlBins RankedNeighborhood::control_bins(std::span<const double> distances,
+        size_t rows, size_t columns, size_t group, std::span<const double> radii, size_t ranks,
+        size_t max_result_bytes, std::span<const uint64_t> query_identity,
+        std::span<const uint64_t> reference_identity) const {
+    constexpr uint8_t absent = std::numeric_limits<uint8_t>::max();
+    if (group >= controls_.size()) throw std::invalid_argument("control group index is out of range");
+    if (columns < min_columns_ || (columns && rows > distances.size() / columns) ||
+            rows * columns != distances.size())
+        throw std::invalid_argument("distance block shape does not match the reference axis");
+    const auto& mask = control_exact_masks_[group];
+    if ((!mask.empty() || !query_identity.empty() || !reference_identity.empty()) &&
+            (query_identity.size() != rows || reference_identity.size() != columns))
+        throw std::invalid_argument("exact masking requires identity vectors aligned with the distance axes");
+    if (ranks >= absent || (ranks && rows > radii.size() / ranks) || rows * ranks != radii.size())
+        throw std::invalid_argument("radii shape must match the query axis and have fewer than 255 ranks");
+    const auto& pool = controls_[group];
+    if (rows && pool.size() > max_result_bytes / rows)
+        throw std::invalid_argument("control bin result exceeds byte budget; reduce a smaller query block");
+    ControlBins out{std::vector<uint8_t>(pool.size() * rows), pool.size(), rows};
+    for (size_t q = 0; q < rows; ++q) {
+        const auto row = distances.subspan(q * columns, columns);
+        const auto cuts = radii.subspan(q * ranks, ranks);
+        if (!std::is_sorted(cuts.begin(), cuts.end()) ||
+                std::any_of(cuts.begin(), cuts.end(), [](double d) { return !(d >= 0); }))
+            throw std::invalid_argument("radii must be sorted, nonnegative or positive infinity");
+        const auto last = std::lower_bound(cuts.begin(), cuts.end(), inf);
+        const auto query_id = mask.empty() ? uint64_t{} : query_identity[q];
+        for (size_t i = 0; i < pool.size(); ++i) {
+            const auto id = pool[i];
+            const auto distance = row[id];
+            if (!(distance >= 0)) throw std::invalid_argument("distances must be nonnegative or positive infinity");
+            const auto cut = std::lower_bound(cuts.begin(), last, distance);
+            out.data[i * rows + q] = cut == last || masked_exact(mask, i, id, query_id, reference_identity)
+                ? absent : static_cast<uint8_t>(cut - cuts.begin());
+        }
+    }
+    return out;
 }
 
 }  // namespace seqtree
