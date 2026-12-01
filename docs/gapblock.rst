@@ -562,6 +562,14 @@ still represent the original paired reference key. Apply full-sequence
 identity exclusion in the distance producer by masking the appropriate keys
 with positive infinity. Zero-distance nonidentical keys remain visible.
 
+For pool-specific exclusion, prepare ``target_exact_masks`` and
+``control_exact_masks`` as flags aligned with their pools. An empty
+inner list leaves every key in that pool eligible. At reduction time provide
+``query_identity`` and ``reference_identity`` integer IDs aligned with
+the two distance axes. A flagged key is excluded only when its ID equals
+the query ID. Assign IDs from complete sequences or complete linked pairs,
+independent of the distance metric. This exclusion preserves pool widths.
+
 Each nonempty target visits up to ``max(1, ceil(log(target width)))`` eligible
 key ranks per query. All keys at each boundary contribute, including those
 past the final selected rank. Set ``distinct=True`` to visit that many distinct
@@ -577,3 +585,13 @@ exceed ``max_result_bytes`` (64 MiB by default); reduce smaller query blocks
 when needed. Parallel calls produce the same result as serial calls.
 Fractional sums can differ from a dense reduction in the last bits because
 the reducer accumulates by distance bin.
+
+Call ``control_bins(distances, group, radii)`` to apply the prepared control
+pool and its exact mask while computing ordinal membership for caller-owned
+reductions. The read-only uint8 buffer has shape ``(control keys, queries)``.
+The value is the first finite inclusive rank admitting the key, or 255 when
+the key is masked, infinite, or lies outside the last finite radius. The
+``radii`` input is a C-contiguous float64 matrix with one sorted rank row per
+query. Pass the same identity arrays used by ``reduce`` when masking.
+Use ``include_control_aggregates=False`` on ``reduce`` when the caller
+will compute its own control aggregate from the bins.

@@ -5,6 +5,11 @@ versioning: breaking changes need a **major** bump.
 
 ## Unreleased
 
+## 1.5.0
+
+- Apply pool-specific exact-hit masks within fixed ranked target and control pools.
+- Provide bounded control rank bins for callers that preserve their existing weighted reductions.
+
 ## 1.4.0
 
 - Add a native grouped ranked-neighborhood reducer with tie-inclusive radii,
