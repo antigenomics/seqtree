@@ -377,7 +377,9 @@ PyType_Slot kRankedBlockSlots[] = {
 };
 
 RankedBlock reduce_ranked(const RankedNeighborhood& reducer, const nb::object& distances,
-                          bool distinct, double taper_unit, int threads, size_t max_result_bytes) {
+                          bool distinct, double taper_unit, int threads, size_t max_result_bytes,
+                          const std::vector<uint64_t>& query_identity,
+                          const std::vector<uint64_t>& reference_identity) {
     struct DistanceView {
         Py_buffer view{};
         ~DistanceView() { if (view.obj) PyBuffer_Release(&view); }
@@ -391,7 +393,7 @@ RankedBlock reduce_ranked(const RankedNeighborhood& reducer, const nb::object& d
     const auto rows = size_t(view.shape[0]), columns = size_t(view.shape[1]);
     const std::span data(static_cast<const double*>(view.buf), size_t(view.len) / sizeof(double));
     nb::gil_scoped_release release;
-    return {reducer.reduce(data, rows, columns, distinct, taper_unit, threads, max_result_bytes),
+    return {reducer.reduce(data, rows, columns, distinct, taper_unit, threads, max_result_bytes, query_identity, reference_identity),
             rows, reducer.rank_offsets().back()};
 }
 
@@ -982,17 +984,23 @@ Supply optional per-key weights as already normalized masses, or None for a unif
 Target width fixes the maximum of one and ceil(log(width)) ranks, or zero for an empty target.
 )doc")
         .def(nb::init<RankedNeighborhood::Pools, RankedNeighborhood::Pools, RankedNeighborhood::Weights,
-                     RankedNeighborhood::Weights>(),
+                     RankedNeighborhood::Weights, RankedNeighborhood::ExactMasks, RankedNeighborhood::ExactMasks>(),
              nb::arg("targets"), nb::arg("controls"), nb::kw_only(),
              nb::arg("target_weights") = RankedNeighborhood::Weights{},
-             nb::arg("control_weights") = RankedNeighborhood::Weights{})
+             nb::arg("control_weights") = RankedNeighborhood::Weights{},
+             nb::arg("target_exact_masks") = RankedNeighborhood::ExactMasks{},
+             nb::arg("control_exact_masks") = RankedNeighborhood::ExactMasks{})
         .def_prop_ro("rank_offsets", &RankedNeighborhood::rank_offsets,
                      "Prefix offsets for each target's fixed rank slots.")
         .def("reduce", &reduce_ranked, nb::arg("distances"), nb::kw_only(), nb::arg("distinct") = false,
              nb::arg("taper_unit") = 0., nb::arg("threads") = 0,
-             nb::arg("max_result_bytes") = size_t(64) * 1024 * 1024, R"doc(
+             nb::arg("max_result_bytes") = size_t(64) * 1024 * 1024,
+             nb::arg("query_identity") = std::vector<uint64_t>{},
+             nb::arg("reference_identity") = std::vector<uint64_t>{}, R"doc(
 Reduce one C-contiguous aligned float64 query-by-reference distance block.
 Positive infinity masks a key and preserves its fixed pool exposure.
+The optional pool masks exclude flagged keys only when query and reference
+identity IDs are equal. The caller defines IDs from full sequence identities.
 Return a read-only float64 buffer of shape (queries, rank_offsets[-1], 5), with
 fields radius, inclusive target count, target distance sum, target mass, and control mass.
 Unused ranks have infinite radius and zero aggregate fields.

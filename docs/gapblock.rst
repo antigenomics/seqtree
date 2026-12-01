@@ -562,6 +562,14 @@ still represent the original paired reference key. Apply full-sequence
 identity exclusion in the distance producer by masking the appropriate keys
 with positive infinity. Zero-distance nonidentical keys remain visible.
 
+For pool-specific exclusion, prepare ``target_exact_masks`` and
+``control_exact_masks`` as flags aligned with their pools. An empty
+inner list leaves every key in that pool eligible. At reduction time provide
+``query_identity`` and ``reference_identity`` integer IDs aligned with
+the two distance axes. A flagged key is excluded only when its ID equals
+the query ID. Assign IDs from complete sequences or complete linked pairs,
+independent of the distance metric. This exclusion preserves pool widths.
+
 Each nonempty target visits up to ``max(1, ceil(log(target width)))`` eligible
 key ranks per query. All keys at each boundary contribute, including those
 past the final selected rank. Set ``distinct=True`` to visit that many distinct
