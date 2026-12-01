@@ -47,7 +47,8 @@ bool masked_exact(const std::vector<bool>& mask, size_t i, uint32_t reference,
     return !mask.empty() && mask[i] && query_identity == reference_identity[reference];
 }
 
-void add_pool(std::span<const double> row, const std::vector<uint32_t>& pool,
+template <bool Masked>
+void add_pool_impl(std::span<const double> row, const std::vector<uint32_t>& pool,
               const std::optional<std::vector<double>>& weights, std::span<const double> radii,
               std::span<double> result, bool target, double taper_unit,
               const std::vector<bool>& mask, uint64_t query_identity, std::span<const uint64_t> reference_identity) {
@@ -58,7 +59,8 @@ void add_pool(std::span<const double> row, const std::vector<uint32_t>& pool,
         const auto id = pool[i];
         const auto d = row[id];
         if (d > last && (!taper_unit || (d - last) / taper_unit >= 2)) continue;
-        if (masked_exact(mask, i, id, query_identity, reference_identity)) continue;
+        if constexpr (Masked)
+            if (mask[i] && query_identity == reference_identity[id]) continue;
         const size_t bin = std::lower_bound(radii.begin(), radii.end(), d) - radii.begin();
         const double w = weight ? weight[i] : 1;
         if (bin < radii.size()) {
@@ -79,6 +81,18 @@ void add_pool(std::span<const double> row, const std::vector<uint32_t>& pool,
             }
         }
     }
+}
+
+void add_pool(std::span<const double> row, const std::vector<uint32_t>& pool,
+              const std::optional<std::vector<double>>& weights, std::span<const double> radii,
+              std::span<double> result, bool target, double taper_unit,
+              const std::vector<bool>& mask, uint64_t query_identity, std::span<const uint64_t> reference_identity) {
+    if (mask.empty())
+        add_pool_impl<false>(row, pool, weights, radii, result, target, taper_unit,
+                             mask, query_identity, reference_identity);
+    else
+        add_pool_impl<true>(row, pool, weights, radii, result, target, taper_unit,
+                            mask, query_identity, reference_identity);
 }
 
 }  // namespace
@@ -128,10 +142,17 @@ std::vector<double> RankedNeighborhood::reduce(std::span<const double> distances
             for (size_t i = 0; i < cap; ++i) group[i * fields] = inf;
             ordered.clear();
             const auto query_id = has_exact_masks_ ? query_identity[q] : uint64_t{};
-            for (size_t i = 0; i < targets_[g].size(); ++i) {
-                const auto id = targets_[g][i];
-                if (row[id] != inf && !masked_exact(target_exact_masks_[g], i, id, query_id, reference_identity))
-                    ordered.push_back(row[id]);
+            const auto& pool = targets_[g];
+            const auto& mask = target_exact_masks_[g];
+            if (mask.empty()) {
+                for (const auto id : pool)
+                    if (row[id] != inf) ordered.push_back(row[id]);
+            } else {
+                for (size_t i = 0; i < pool.size(); ++i) {
+                    const auto id = pool[i];
+                    if (row[id] != inf && !(mask[i] && query_id == reference_identity[id]))
+                        ordered.push_back(row[id]);
+                }
             }
             if (ordered.empty()) continue;
             if (distinct) {
