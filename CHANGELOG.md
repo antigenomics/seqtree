@@ -5,6 +5,11 @@ versioning: breaking changes need a **major** bump.
 
 ## Unreleased
 
+## 1.4.0
+
+- Add a native grouped ranked-neighborhood reducer with tie-inclusive radii,
+  fixed target and competitor pools, optional weights, and bounded output.
+
 ## 1.3.4
 
 - Clamp oversized CPU/thread requests to the available budget instead of aborting.
