@@ -550,3 +550,30 @@ per-query Python search loop, global Q-by-label allocation or new distance formu
 is introduced. Native capability is ``gapblock_grouped_count_batch`` plus
 ``GroupedCountBatch``/``GroupedCountChunk`` in ``seqtree._core``; the constructor
 and chunk methods document the buffer/feature support.
+
+Query-specific ranked neighborhoods
+-----------------------------------
+
+:class:`~seqtree.gapblock.RankedNeighborhood` prepares fixed target and
+compatible competitor pools once. Each pool contains strictly increasing
+reference column indices. Process C-contiguous float64 distance blocks from
+the same geometry and reference axis. In linked geometry each column must
+still represent the original paired reference key. Apply full-sequence
+identity exclusion in the distance producer by masking the appropriate keys
+with positive infinity. Zero-distance nonidentical keys remain visible.
+
+Each nonempty target visits up to ``max(1, ceil(log(target width)))`` eligible
+key ranks per query. All keys at each boundary contribute, including those
+past the final selected rank. Set ``distinct=True`` to visit that many distinct
+radii instead. Each result contains the radius, inclusive target count and
+distance sum, and target and competitor masses. Supply optional per-key weights
+in the desired units. Use ``taper_unit > 0`` for a mass that tapers linearly to
+zero two units past the radius. Counts and sums always describe the inclusive
+unweighted target ball. Pool widths stay fixed when keys are masked.
+
+The read-only result has shape ``(queries, rank_offsets[-1], 5)``. Empty rank
+slots have an infinite radius and zero aggregate fields. A result cannot
+exceed ``max_result_bytes`` (64 MiB by default); reduce smaller query blocks
+when needed. Parallel calls produce the same result as serial calls.
+Fractional sums can differ from a dense reduction in the last bits because
+the reducer accumulates by distance bin.
