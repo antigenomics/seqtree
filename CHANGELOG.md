@@ -3,6 +3,12 @@
 All notable changes to `seqtree`. Dates are release dates. From 1.0.0 the project follows semantic
 versioning: breaking changes need a **major** bump.
 
+## 1.5.1
+
+- Add batched float64 gap-block scoring with residue-specific endpoint costs
+  and position weights. The endpoint scorer preserves fractional costs through
+  gap placement and returns floating-point distances.
+
 ## Unreleased
 
 ## 1.5.0

@@ -4,6 +4,7 @@
 #include "seqtree/text_index.hpp"
 
 #include <nanobind/nanobind.h>
+#include <nanobind/ndarray.h>
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/pair.h>
 #include <nanobind/stl/string.h>
@@ -529,20 +530,34 @@ AlignMode parse_align_mode(const std::string& m) {
     throw nb::value_error(("unknown mode '" + m + "' (use 'global' or 'local')").c_str());
 }
 
+using PenaltyArray = nb::ndarray<const int32_t, nb::ndim<2>, nb::c_contig, nb::device::cpu>;
+
 ScoreMatrix py_gapblock_matrix(const std::vector<std::string>& queries,
                                const std::vector<std::string>& refs, const std::string& alphabet,
                                const std::optional<SubstitutionMatrix>& matrix, int32_t gap_open,
                                int32_t gap_extend, const std::vector<int32_t>& prior,
                                uint32_t prior_width, int threads,
-                               const std::vector<std::vector<int32_t>>& weights, const std::vector<int32_t>& query_groups, const std::vector<int32_t>& reference_groups, const std::vector<std::vector<int32_t>>& group_distances, const std::vector<std::vector<int32_t>>& query_weights, const std::vector<std::vector<int32_t>>& reference_weights, const std::optional<PairedFeatureOffsets>& feature_offsets) {
+                               const std::vector<std::vector<int32_t>>& weights, const std::vector<int32_t>& query_groups, const std::vector<int32_t>& reference_groups, const std::vector<std::vector<int32_t>>& group_distances, const std::vector<std::vector<int32_t>>& query_weights, const std::vector<std::vector<int32_t>>& reference_weights, const std::optional<PairedFeatureOffsets>& feature_offsets,
+                               const std::optional<PenaltyArray>& query_rows,
+                               const std::optional<PenaltyArray>& reference_rows) {
     Alphabet alph = parse_alphabet(alphabet);
+    if (bool(query_rows) != bool(reference_rows))
+        throw nb::value_error("endpoint penalties require both query and reference rows");
+    std::optional<EndpointPenalties> endpoints;
+    if (query_rows) {
+        const size_t width = Codec(alph).size();
+        if (query_rows->shape(1) != width || reference_rows->shape(1) != width)
+            throw nb::value_error("endpoint columns must follow the sequence alphabet");
+        endpoints.emplace(EndpointPenalties{
+            {query_rows->data(), query_rows->size()}, {reference_rows->data(), reference_rows->size()}});
+    }
     ScoreMatrix out;
     out.rows = queries.size();
     out.cols = refs.size();
     {
         nb::gil_scoped_release release;
         out.data = gapblock_matrix(queries, refs, alph, matrix ? &*matrix : nullptr, gap_open,
-                                   gap_extend, prior, prior_width, threads, weights, query_groups, reference_groups, group_distances, query_weights, reference_weights, feature_offsets);
+                                   gap_extend, prior, prior_width, threads, weights, query_groups, reference_groups, group_distances, query_weights, reference_weights, feature_offsets, endpoints);
     }
     return out;
 }
@@ -1061,11 +1076,33 @@ The ordinal is the first finite inclusive rank admitting the key, or 255
 for masked, infinite, or out-of-radius distances.
 )doc");
 
+    using FloatPenalties = nb::ndarray<const double, nb::ndim<2>, nb::c_contig, nb::device::cpu>;
+    m.def("gapblock_endpoint_matrix", [](const std::vector<std::string>& q, const std::vector<std::string>& r,
+            const std::string& alphabet, double go, double ge, const std::vector<int32_t>& prior,
+            uint32_t width, int threads, FloatPenalties qp, FloatPenalties rp,
+            const std::vector<std::vector<double>>& qw, const std::vector<std::vector<double>>& rw) {
+        const auto alph = parse_alphabet(alphabet);
+        if (qp.shape(1) != Codec(alph).size() || rp.shape(1) != Codec(alph).size())
+            throw nb::value_error("endpoint columns must follow the sequence alphabet");
+        auto data = std::make_unique<std::vector<double>>();
+        {
+            nb::gil_scoped_release release;
+            *data = gapblock_endpoint_matrix(q,r,alph,go,ge,prior,width,threads,
+                    {qp.data(),qp.size()},{rp.data(),rp.size()},qw,rw);
+        }
+        auto* raw = data->data();
+        nb::capsule owner(data.release(), [](void* p) noexcept { delete static_cast<std::vector<double>*>(p); });
+        return nb::ndarray<nb::numpy, double>(raw,{q.size(),r.size()},owner);
+    }, nb::arg("queries"), nb::arg("refs"), nb::arg("alphabet"), nb::arg("gap_open"), nb::arg("gap_extend"),
+       nb::arg("prior"), nb::arg("prior_width"), nb::arg("threads"), nb::arg("query_penalties").noconvert(),
+       nb::arg("reference_penalties").noconvert(), nb::arg("query_weights"), nb::arg("reference_weights"));
+
     m.def("gapblock_matrix", &py_gapblock_matrix, nb::arg("queries"), nb::arg("refs"),
           nb::arg("alphabet") = "aa", nb::arg("matrix") = std::nullopt, nb::arg("gap_open") = 1,
           nb::arg("gap_extend") = 1, nb::arg("prior") = std::vector<int32_t>{},
           nb::arg("prior_width") = 0, nb::arg("threads") = 0, nb::arg("position_weights_by_length") = std::vector<std::vector<int32_t>>{},
           nb::arg("query_group_ids") = std::vector<int32_t>{}, nb::arg("reference_group_ids") = std::vector<int32_t>{}, nb::arg("group_distances") = std::vector<std::vector<int32_t>>{}, nb::arg("query_position_weights") = std::vector<std::vector<int32_t>>{}, nb::arg("reference_position_weights") = std::vector<std::vector<int32_t>>{}, nb::arg("feature_offsets") = std::nullopt,
+          nb::arg("query_penalties").noconvert() = std::nullopt, nb::arg("reference_penalties").noconvert() = std::nullopt,
           "Exhaustive single-gap-block penalties for every (query, ref) pair, GIL released. "
           "`prior` is the gap prior flattened to [m][d][i]; see seqtree.gapblock.score_matrix, "
           "which builds it for you.");
