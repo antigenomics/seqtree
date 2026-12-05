@@ -378,6 +378,20 @@ currently unavailable in ``topk_batch``, ``paired_topk_batch`` and
 ``paired_count_batch``; ``paired_sum_count_batch`` accepts lane-specific weights. These operations supply
 geometry, without a statistical calibration or a retrieval speed guarantee.
 
+Endpoint-specific substitution penalties
+----------------------------------------
+
+``score_matrix`` also accepts ``query_penalties`` and ``reference_penalties``.
+Supply a C-contiguous array of nonnegative 32-bit integers for each axis.
+Concatenate its sequences' residue rows in input order. Columns follow the
+codec alphabet (for proteins, ``seqtree.amino_acids()``).
+For query residue :math:`a` at position :math:`i` and reference residue
+:math:`b` at position :math:`j`, the substitution costs
+:math:`Q_i(b)+R_j(a)`. For a zero self-distance, set each residue's
+own-symbol entry to zero. Any positional weight multiplies the sum.
+The alignment minimizes the resulting score over eligible gap placements.
+Gap charges use the same units as the summed endpoint costs.
+
 Additive group distances
 ------------------------
 

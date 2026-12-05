@@ -41,28 +41,18 @@ std::vector<int32_t> pen_table(const SubstitutionMatrix* m, uint8_t A) {
 // column i of the shorter sequence, so a single forward sweep visits every block position.
 // At d == 0 both diagonals coincide, prefix[i] + suffix[i] is constant, and the prior is
 // contractually zero -- hence the early return, which also keeps s(q, q) == 0.
-inline int32_t cell(const uint8_t* q, uint32_t m, const uint8_t* r, uint32_t n,
-                    const int32_t* pen, uint8_t A, int32_t gap_open, int32_t gap_extend,
-                    const int32_t* prior_row, int32_t* suf, const int32_t* weights = nullptr,
-                    const int32_t* qw = nullptr, const int32_t* rw = nullptr) {
-    const uint32_t L = std::min(m, n);
-    const uint32_t d = (m > n ? m - n : n - m);
-    const bool q_longer = m >= n;
-
+template<class Substitution>
+inline int32_t layout_score(uint32_t m, uint32_t n, int32_t gap_open, int32_t gap_extend,
+                            const int32_t* prior_row, int32_t* suf, Substitution cost) {
+    const uint32_t L = std::min(m, n), d = std::max(m, n) - L;
     suf[L] = 0;
-    for (uint32_t j = L; j-- > 0;) {
-        const uint8_t a = q_longer ? q[j + d] : q[j];
-        const uint8_t b = q_longer ? r[j] : r[j + d];
-        suf[j] = suf[j + 1] + pen[size_t(a) * A + b] * (qw && rw ? std::max(qw[j + (q_longer ? d : 0)], rw[j + (q_longer ? 0 : d)]) : (weights ? weights[j + d] : 1));
-    }
-    if (d == 0) return suf[0];
-
-    int32_t pre = 0;
-    int32_t best = std::numeric_limits<int32_t>::max();
+    for (uint32_t j = L; j-- > 0;)
+        suf[j] = suf[j + 1] + cost(j + (m > n ? d : 0), j + (n > m ? d : 0));
+    if (!d) return suf[0];
+    int32_t pre = 0, best = std::numeric_limits<int32_t>::max();
     for (uint32_t i = 0; i <= L; ++i) {
-        const int32_t cand = pre + suf[i] + (prior_row ? prior_row[i] : 0);
-        if (cand < best) best = cand;
-        if (i < L) pre += pen[size_t(q[i]) * A + r[i]] * (qw && rw ? std::max(qw[i], rw[i]) : (weights ? weights[i] : 1));
+        best = std::min(best, pre + suf[i] + (prior_row ? prior_row[i] : 0));
+        if (i < L) pre += cost(i, i);
     }
     return best + gap_open + int32_t(d - 1) * gap_extend;
 }
@@ -136,7 +126,7 @@ GapInput prepare(const std::vector<std::string>& queries, const std::vector<std:
                  const std::vector<std::vector<int32_t>>& query_weights = {},
                  const std::vector<std::vector<int32_t>>& reference_weights = {},
                  const std::optional<PairedFeatureOffsets>& feature_offsets = std::nullopt,
-                 uint64_t* score_bound = nullptr) {
+                 uint64_t* score_bound = nullptr, uint32_t endpoint_maximum = 0) {
     if (go < 0 || ge < 0 || threads < 0)
         throw std::invalid_argument("gap costs and threads must be >= 0");
     if (refs.size() > std::numeric_limits<uint32_t>::max())
@@ -241,7 +231,7 @@ GapInput prepare(const std::vector<std::string>& queries, const std::vector<std:
     const auto largest_pen = *std::max_element(in.pen.begin(), in.pen.end());
     if (*std::min_element(in.pen.begin(), in.pen.end()) < 0)
         throw std::invalid_argument("matrix penalties must be nonnegative");
-    const uint64_t weighted_pen = uint64_t(uint32_t(largest_pen)) * uint32_t(largest_weight);
+    const uint64_t weighted_pen = uint64_t(std::max(uint32_t(largest_pen), endpoint_maximum)) * uint32_t(largest_weight);
     if (in.longest && weighted_pen > uint64_t(std::numeric_limits<int32_t>::max()) / in.longest)
         throw std::invalid_argument("gapblock weighted score can overflow int32");
     const uint64_t bound = uint64_t(in.longest) * weighted_pen +
@@ -269,14 +259,24 @@ inline int32_t group_offset(const GapInput& in, size_t i, size_t j) {
     return offset;
 }
 
+template<bool Profile = false>
 int32_t score_cell(const GapInput& in, size_t i, size_t j, int32_t go, int32_t ge,
-                   const std::vector<int32_t>& prior, int32_t* scratch, int32_t offset) {
-    const uint32_t m = uint32_t(in.q[i].size()), n = uint32_t(in.r[j].size());
-    const uint32_t M = std::max(m, n), d = m > n ? m - n : n - m;
+                   const std::vector<int32_t>& prior, int32_t* scratch, int32_t offset,
+                   const int32_t* qp = nullptr, const int32_t* rp = nullptr) {
+    const auto& q = in.q[i];
+    const auto& r = in.r[j];
+    const auto m = uint32_t(q.size()), n = uint32_t(r.size());
+    const uint32_t M = std::max(m, n), d = M - std::min(m, n);
     const int32_t* prow = prior.empty() ? nullptr : prior.data() + (size_t(M) * in.W1 + d) * in.W1;
-    return offset + cell(in.q[i].data(), m, in.r[j].data(), n, in.pen.data(), in.A, go, ge, prow, scratch, in.weights.empty() || !M ? nullptr : in.weights[M].data(),
-        in.query_weights.empty() ? nullptr : in.query_weights[i].data(),
-        in.reference_weights.empty() ? nullptr : in.reference_weights[j].data());
+    const int32_t* w = in.weights.empty() || !M ? nullptr : in.weights[M].data();
+    const int32_t* qw = in.query_weights.empty() ? nullptr : in.query_weights[i].data();
+    const int32_t* rw = in.reference_weights.empty() ? nullptr : in.reference_weights[j].data();
+    return offset + layout_score(m, n, go, ge, prow, scratch, [&](uint32_t a, uint32_t b) {
+        int32_t penalty;
+        if constexpr (Profile) penalty = qp[size_t(a) * in.A + r[b]] + rp[size_t(b) * in.A + q[a]];
+        else penalty = in.pen[size_t(q[a]) * in.A + r[b]];
+        return penalty * (qw && rw ? std::max(qw[a], rw[b]) : (w ? w[std::max(a,b)] : 1));
+    });
 }
 
 template<bool Factored = true>
@@ -498,15 +498,46 @@ std::vector<int32_t> gapblock_matrix(const std::vector<std::string>& queries,
         const std::vector<std::vector<int32_t>>& weights,
         const std::vector<int32_t>& query_groups, const std::vector<int32_t>& reference_groups,
         const std::vector<std::vector<int32_t>>& group_distances, const std::vector<std::vector<int32_t>>& query_weights, const std::vector<std::vector<int32_t>>& reference_weights,
-        const std::optional<PairedFeatureOffsets>& feature_offsets) {
-    const auto in = prepare(queries, refs, alphabet, matrix, go, ge, prior, width, std::max(threads, 0), weights, query_groups, reference_groups, group_distances, query_weights, reference_weights, feature_offsets);
+        const std::optional<PairedFeatureOffsets>& feature_offsets, const std::optional<EndpointPenalties>& endpoints) {
+    uint32_t endpoint_maximum = 0;
+    std::vector<size_t> qoffset, roffset;
+    if (endpoints) {
+        const size_t symbols = Codec(alphabet).size();
+        auto validate = [&](const auto& sequences, auto rows, auto& offsets) {
+            size_t end = 0;
+            for (const auto& seq : sequences) {
+                offsets.push_back(end);
+                if (seq.size() > (rows.size() - end) / symbols)
+                    throw std::invalid_argument("endpoint rows do not match sequence lengths");
+                end += seq.size() * symbols;
+            }
+            if (end != rows.size()) throw std::invalid_argument("extra endpoint rows");
+            int32_t largest = 0;
+            for (auto v : rows) {
+                if (v < 0) throw std::invalid_argument("endpoint penalties must be nonnegative");
+                largest = std::max(largest, v);
+            }
+            return uint32_t(largest);
+        };
+        endpoint_maximum = validate(queries, endpoints->query, qoffset) + validate(refs, endpoints->reference, roffset);
+        if (endpoint_maximum > uint32_t(std::numeric_limits<int32_t>::max()))
+            throw std::invalid_argument("sum of endpoint penalties can overflow int32");
+    }
+    const auto in = prepare(queries, refs, alphabet, matrix, go, ge, prior, width, std::max(threads, 0), weights, query_groups, reference_groups, group_distances, query_weights, reference_weights, feature_offsets, nullptr, endpoint_maximum);
     if (!refs.empty() && queries.size() > std::numeric_limits<size_t>::max() / refs.size())
         throw std::invalid_argument("gapblock matrix size overflows size_t");
     std::vector<int32_t> out(queries.size() * refs.size());
     parallel_for(queries.size(), threads, [&] { return std::vector<int32_t>(size_t(in.longest) + 1); },
         [&](size_t i, std::vector<int32_t>& scratch) {
-            for (size_t j = 0; j < refs.size(); ++j)
-                out[i * refs.size() + j] = score_cell(in, i, j, go, ge, prior, scratch.data());
+            if (endpoints) {
+                const auto* qrow = endpoints->query.subspan(qoffset[i]).data();
+                for (size_t j = 0; j < refs.size(); ++j)
+                    out[i * refs.size() + j] = score_cell<true>(in, i, j, go, ge, prior, scratch.data(),
+                        group_offset(in, i, j), qrow, endpoints->reference.subspan(roffset[j]).data());
+            } else {
+                for (size_t j = 0; j < refs.size(); ++j)
+                    out[i * refs.size() + j] = score_cell(in, i, j, go, ge, prior, scratch.data());
+            }
         });
     return out;
 }

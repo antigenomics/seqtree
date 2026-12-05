@@ -534,6 +534,7 @@ def score_matrix(
     position_weights_by_length=None,
     query_group_ids=None, reference_group_ids=None, group_distances=None,
     query_position_weights=None, reference_position_weights=None, feature_offsets=None,
+    query_penalties=None, reference_penalties=None,
 ) -> ScoreMatrix:
     """Gap-block penalty of every query against every reference, in C++ with the GIL released.
 
@@ -559,6 +560,11 @@ def score_matrix(
             Added to each pair score in the same units; no symmetry/zero diagonal imposed.
         feature_offsets: Optional :class:`PairedFeatureOffsets` descriptor. Adds
             paired-code costs averaged at shared depth, ties-even rounded, then scaled.
+        query_penalties, reference_penalties: Optional C-contiguous int32 arrays with one
+            row per residue in sequence order and one column per codec symbol. At aligned
+            positions (i,j) the substitution charge is the sum of query row i at the
+            reference symbol and reference row j at the query symbol. Positional weights
+            multiply that sum before gap placement. Supply both arrays together.
         matrix: Substitution penalties; ``None`` means unit cost.
         gap_open: Block-opening cost. Defaults to ``2 * matrix.scale()``. See the module note:
             leaving this at 1 with a real matrix makes gaps ~14x cheaper than substitutions.
@@ -596,7 +602,8 @@ def score_matrix(
     return _gapblock_matrix(q, r, alphabet, matrix, gap_open, gap_extend, cube, width, threads,
                             _position_weights(position_weights_by_length, q, r),
                             *_group_options(query_group_ids, reference_group_ids, group_distances, q, r),
-                            *_sequence_weights(query_position_weights, reference_position_weights, position_weights_by_length, q, r), feature_offsets)
+                            *_sequence_weights(query_position_weights, reference_position_weights, position_weights_by_length, q, r), feature_offsets,
+                            query_penalties, reference_penalties)
 
 
 def _batch_integer(value, name, lower=0, upper=(1 << 31) - 1):
