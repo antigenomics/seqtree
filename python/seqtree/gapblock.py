@@ -54,7 +54,7 @@ from ._core import gapblock_paired_sum_count_batch as _gapblock_paired_sum_count
 from ._core import gapblock_grouped_count_batch as _gapblock_grouped_count_batch, _GroupedGeometry, RankedNeighborhood
 
 __all__ = [
-    "gapblock_score", "score_matrix", "ball_batch", "group_audit_batch", "topk_batch", "count_batch", "paired_topk_batch", "paired_count_batch", "paired_sum_count_batch", "deletion_variants", "central_prior", "profile_prior",
+    "gapblock_score", "score_matrix", "endpoint_score_matrix", "ball_batch", "group_audit_batch", "topk_batch", "count_batch", "paired_topk_batch", "paired_count_batch", "paired_sum_count_batch", "deletion_variants", "central_prior", "profile_prior",
     "frame_prior", "positions_prior", "embed_in_frame", "gap_cost", "GapBlockIndex", "ScoreMatrix",
     "IslandProfile", "PairedFeatureOffsets", "RankedNeighborhood", "grouped_count_batch", "grouped_paired_sum_count_batch",
 ]
@@ -520,6 +520,28 @@ def _prior_cube(prior: GapPrior, width: int, lengths=None) -> list[int]:
                     raise ValueError(f"gap_prior({i}, {d}, {m}) = {v} is negative")
                 cube[base + i] = v
     return cube
+
+
+def endpoint_score_matrix(queries, refs, query_penalties, reference_penalties, *,
+                          gap_open, gap_extend, gap_prior=None, alphabet="aa", threads=0,
+                          query_position_weights=None, reference_position_weights=None):
+    """Float64 gap-block scores using two residue-specific endpoint costs per column.
+
+    Each packed float64 row contains a cost for each codec symbol. Optional
+    real-valued position profiles multiply their sum by the larger endpoint
+    weight. Gap placement and the returned matrix retain full precision.
+    """
+    from ._core import gapblock_endpoint_matrix
+    q, r = list(queries), list(refs)
+    lengths = {len(s) for s in q + r}
+    width = max(lengths, default=0)
+    cube = _prior_cube(gap_prior, width, lengths) if gap_prior is not None else []
+    if (query_position_weights is None) != (reference_position_weights is None):
+        raise ValueError("supply both position-weight axes together")
+    return gapblock_endpoint_matrix(q, r, alphabet, gap_open, gap_extend, cube, width, threads,
+                                   query_penalties, reference_penalties,
+                                   [] if query_position_weights is None else query_position_weights,
+                                   [] if reference_position_weights is None else reference_position_weights)
 
 
 def score_matrix(

@@ -283,6 +283,13 @@ struct EndpointPenalties {
     std::span<const int32_t> query, reference;
 };
 
+std::vector<double> gapblock_endpoint_matrix(const std::vector<std::string>& queries,
+        const std::vector<std::string>& refs, Alphabet alphabet, double gap_open, double gap_extend,
+        const std::vector<int32_t>& prior, uint32_t width, int threads,
+        std::span<const double> query_penalties, std::span<const double> reference_penalties,
+        const std::vector<std::vector<double>>& query_weights,
+        const std::vector<std::vector<double>>& reference_weights);
+
 std::vector<int32_t> gapblock_matrix(const std::vector<std::string>& queries,
                                      const std::vector<std::string>& refs, Alphabet,
                                      const SubstitutionMatrix* matrix, int32_t gap_open,

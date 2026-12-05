@@ -41,15 +41,15 @@ std::vector<int32_t> pen_table(const SubstitutionMatrix* m, uint8_t A) {
 // column i of the shorter sequence, so a single forward sweep visits every block position.
 // At d == 0 both diagonals coincide, prefix[i] + suffix[i] is constant, and the prior is
 // contractually zero -- hence the early return, which also keeps s(q, q) == 0.
-template<class Substitution>
-inline int32_t layout_score(uint32_t m, uint32_t n, int32_t gap_open, int32_t gap_extend,
-                            const int32_t* prior_row, int32_t* suf, Substitution cost) {
+template<class T, class Substitution>
+inline T layout_score(uint32_t m, uint32_t n, T gap_open, T gap_extend,
+                      const int32_t* prior_row, T* suf, Substitution cost) {
     const uint32_t L = std::min(m, n), d = std::max(m, n) - L;
     suf[L] = 0;
     for (uint32_t j = L; j-- > 0;)
         suf[j] = suf[j + 1] + cost(j + (m > n ? d : 0), j + (n > m ? d : 0));
     if (!d) return suf[0];
-    int32_t pre = 0, best = std::numeric_limits<int32_t>::max();
+    T pre = 0, best = std::numeric_limits<T>::max();
     for (uint32_t i = 0; i <= L; ++i) {
         best = std::min(best, pre + suf[i] + (prior_row ? prior_row[i] : 0));
         if (i < L) pre += cost(i, i);
@@ -490,6 +490,63 @@ std::vector<std::vector<uint64_t>> counted(const GapInput& a, const GapInput* b,
 }
 
 }  // namespace
+
+std::vector<double> gapblock_endpoint_matrix(const std::vector<std::string>& queries,
+        const std::vector<std::string>& refs, Alphabet alphabet, double go, double ge,
+        const std::vector<int32_t>& prior, uint32_t width, int threads,
+        std::span<const double> qp, std::span<const double> rp,
+        const std::vector<std::vector<double>>& qw, const std::vector<std::vector<double>>& rw) {
+    if (!std::isfinite(go) || !std::isfinite(ge) || go < 0 || ge < 0)
+        throw std::invalid_argument("gap costs must be finite and nonnegative");
+    const auto in = prepare(queries, refs, alphabet, nullptr, 0, 0, prior, width, threads);
+    if (!refs.empty() && queries.size() > std::numeric_limits<size_t>::max() / refs.size())
+        throw std::invalid_argument("gapblock matrix size overflows size_t");
+    const bool weighted = !qw.empty() || !rw.empty();
+    auto offsets = [&](const auto& strings, auto rows, const auto& weights) {
+        if (weighted && weights.size() != strings.size())
+            throw std::invalid_argument("weight rows must match the sequence axis");
+        std::vector<size_t> positions;
+        size_t end = 0;
+        for (size_t i = 0; i < strings.size(); ++i) {
+            positions.push_back(end);
+            if (strings[i].size() > (rows.size()-end)/in.A)
+                throw std::invalid_argument("endpoint rows do not match sequence lengths");
+            end += strings[i].size()*in.A;
+            if (weighted) {
+                if (weights[i].size() != strings[i].size())
+                    throw std::invalid_argument("weight row length differs from sequence length");
+                for (double v : weights[i])
+                    if (!std::isfinite(v) || v < 0)
+                        throw std::invalid_argument("weights must be finite and nonnegative");
+            }
+        }
+        if (end != rows.size()) throw std::invalid_argument("extra endpoint rows");
+        for (double v : rows)
+            if (!std::isfinite(v) || v < 0)
+                throw std::invalid_argument("endpoint penalties must be finite and nonnegative");
+        return positions;
+    };
+    const auto qo = offsets(queries, qp, qw), ro = offsets(refs, rp, rw);
+    std::vector<double> out(queries.size()*refs.size());
+    parallel_for(queries.size(), threads, [&] { return std::vector<double>(size_t(in.longest)+1); },
+        [&](size_t i, std::vector<double>& scratch) {
+            const auto& q = in.q[i];
+            for (size_t j=0; j<refs.size(); ++j) {
+                const auto& r = in.r[j];
+                const uint32_t m = q.size(), n = r.size(), longest = std::max(m,n);
+                const auto* prow = prior.empty() ? nullptr :
+                    prior.data() + (size_t(longest)*in.W1 + longest-std::min(m,n))*in.W1;
+                const double score = layout_score(m,n,go,ge,prow,scratch.data(),[&](uint32_t a,uint32_t b) {
+                    const double cost = qp[qo[i]+size_t(a)*in.A+r[b]] + rp[ro[j]+size_t(b)*in.A+q[a]];
+                    return weighted ? cost*std::max(qw[i][a],rw[j][b]) : cost;
+                });
+                out[i*refs.size()+j] = score;
+            }
+        });
+    if (std::any_of(out.begin(),out.end(),[](double x){return !std::isfinite(x);}))
+        throw std::overflow_error("gapblock endpoint score exceeds float64 range");
+    return out;
+}
 
 std::vector<int32_t> gapblock_matrix(const std::vector<std::string>& queries,
         const std::vector<std::string>& refs, Alphabet alphabet,

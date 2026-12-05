@@ -38,3 +38,22 @@ def test_endpoint_penalties_match_exhaustive_layouts():
         np.testing.assert_array_equal(np.asarray(gapblock.score_matrix(seqs, seqs, threads=threads, **options)), expected)
     with pytest.raises(ValueError, match="endpoint"):
         gapblock.score_matrix(seqs, seqs, query_penalties=packed[:-1], reference_penalties=packed)
+
+
+def test_float_endpoint_placement_matches_every_contiguous_gap_without_rounding():
+    symbols = amino_acids()
+    q, r = "AC", "VGA"
+    rng = np.random.default_rng(116)
+    a, b = [rng.random((len(s), len(symbols))) for s in (q,r)]
+    qw, rw = [.155, 1.845], [.71, 1.421, .869]
+    def cost(i,j):
+        return (a[i,symbols.index(r[j])] + b[j,symbols.index(q[i])])*max(qw[i],rw[j])
+    expected = 1.31 + min(sum(cost(i,i+(i>=gap)) for i in range(len(q))) for gap in (0,1,2))
+    got = gapblock.endpoint_score_matrix([q], [r], a, b, gap_open=1.31, gap_extend=.21,
+                                          query_position_weights=[qw], reference_position_weights=[rw], threads=2)
+    assert got.dtype == np.float64
+    assert got[0,0] == pytest.approx(expected, abs=1e-14)
+    with pytest.raises(ValueError, match="nonnegative"):
+        gapblock.endpoint_score_matrix([q], [r], -a, b, gap_open=1, gap_extend=1)
+    with pytest.raises(ValueError, match="endpoint"):
+        gapblock.endpoint_score_matrix([q], [r], a[:-1], b, gap_open=1, gap_extend=1)
