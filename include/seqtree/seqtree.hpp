@@ -5,6 +5,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -277,6 +278,18 @@ struct PairedFeatureOffsets {
           weight(w), scale(s) {}
 };
 
+// One alphabet-width row per residue, concatenated in sequence order on each axis.
+struct EndpointPenalties {
+    std::span<const int32_t> query, reference;
+};
+
+std::vector<double> gapblock_endpoint_matrix(const std::vector<std::string>& queries,
+        const std::vector<std::string>& refs, Alphabet alphabet, double gap_open, double gap_extend,
+        const std::vector<int32_t>& prior, uint32_t width, int threads,
+        std::span<const double> query_penalties, std::span<const double> reference_penalties,
+        const std::vector<std::vector<double>>& query_weights,
+        const std::vector<std::vector<double>>& reference_weights);
+
 std::vector<int32_t> gapblock_matrix(const std::vector<std::string>& queries,
                                      const std::vector<std::string>& refs, Alphabet,
                                      const SubstitutionMatrix* matrix, int32_t gap_open,
@@ -288,7 +301,8 @@ std::vector<int32_t> gapblock_matrix(const std::vector<std::string>& queries,
                                      const std::vector<std::vector<int32_t>>& group_distances = {},
         const std::vector<std::vector<int32_t>>& query_weights = {},
         const std::vector<std::vector<int32_t>>& reference_weights = {},
-        const std::optional<PairedFeatureOffsets>& feature_offsets = std::nullopt);
+        const std::optional<PairedFeatureOffsets>& feature_offsets = std::nullopt,
+        const std::optional<EndpointPenalties>& endpoints = std::nullopt);
 
 // Exhaustive ball rows in reference order; hit edit fields are unset (zero).
 std::vector<std::vector<Hit>> gapblock_ball_batch(const std::vector<std::string>& queries,

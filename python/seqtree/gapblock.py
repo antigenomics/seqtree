@@ -54,7 +54,7 @@ from ._core import gapblock_paired_sum_count_batch as _gapblock_paired_sum_count
 from ._core import gapblock_grouped_count_batch as _gapblock_grouped_count_batch, _GroupedGeometry, RankedNeighborhood
 
 __all__ = [
-    "gapblock_score", "score_matrix", "ball_batch", "group_audit_batch", "topk_batch", "count_batch", "paired_topk_batch", "paired_count_batch", "paired_sum_count_batch", "deletion_variants", "central_prior", "profile_prior",
+    "gapblock_score", "score_matrix", "endpoint_score_matrix", "ball_batch", "group_audit_batch", "topk_batch", "count_batch", "paired_topk_batch", "paired_count_batch", "paired_sum_count_batch", "deletion_variants", "central_prior", "profile_prior",
     "frame_prior", "positions_prior", "embed_in_frame", "gap_cost", "GapBlockIndex", "ScoreMatrix",
     "IslandProfile", "PairedFeatureOffsets", "RankedNeighborhood", "grouped_count_batch", "grouped_paired_sum_count_batch",
 ]
@@ -522,6 +522,28 @@ def _prior_cube(prior: GapPrior, width: int, lengths=None) -> list[int]:
     return cube
 
 
+def endpoint_score_matrix(queries, refs, query_penalties, reference_penalties, *,
+                          gap_open, gap_extend, gap_prior=None, alphabet="aa", threads=0,
+                          query_position_weights=None, reference_position_weights=None):
+    """Float64 gap-block scores using two residue-specific endpoint costs per column.
+
+    Each packed float64 row contains a cost for each codec symbol. Optional
+    real-valued position profiles multiply their sum by the larger endpoint
+    weight. Gap placement and the returned matrix retain full precision.
+    """
+    from ._core import gapblock_endpoint_matrix
+    q, r = list(queries), list(refs)
+    lengths = {len(s) for s in q + r}
+    width = max(lengths, default=0)
+    cube = _prior_cube(gap_prior, width, lengths) if gap_prior is not None else []
+    if (query_position_weights is None) != (reference_position_weights is None):
+        raise ValueError("supply both position-weight axes together")
+    return gapblock_endpoint_matrix(q, r, alphabet, gap_open, gap_extend, cube, width, threads,
+                                   query_penalties, reference_penalties,
+                                   [] if query_position_weights is None else query_position_weights,
+                                   [] if reference_position_weights is None else reference_position_weights)
+
+
 def score_matrix(
     queries: Sequence[str],
     refs: Sequence[str],
@@ -534,6 +556,7 @@ def score_matrix(
     position_weights_by_length=None,
     query_group_ids=None, reference_group_ids=None, group_distances=None,
     query_position_weights=None, reference_position_weights=None, feature_offsets=None,
+    query_penalties=None, reference_penalties=None,
 ) -> ScoreMatrix:
     """Gap-block penalty of every query against every reference, in C++ with the GIL released.
 
@@ -559,6 +582,11 @@ def score_matrix(
             Added to each pair score in the same units; no symmetry/zero diagonal imposed.
         feature_offsets: Optional :class:`PairedFeatureOffsets` descriptor. Adds
             paired-code costs averaged at shared depth, ties-even rounded, then scaled.
+        query_penalties, reference_penalties: Optional C-contiguous int32 arrays with one
+            row per residue in sequence order and one column per codec symbol. At aligned
+            positions (i,j) the substitution charge is the sum of query row i at the
+            reference symbol and reference row j at the query symbol. Positional weights
+            multiply that sum before gap placement. Supply both arrays together.
         matrix: Substitution penalties; ``None`` means unit cost.
         gap_open: Block-opening cost. Defaults to ``2 * matrix.scale()``. See the module note:
             leaving this at 1 with a real matrix makes gaps ~14x cheaper than substitutions.
@@ -596,7 +624,8 @@ def score_matrix(
     return _gapblock_matrix(q, r, alphabet, matrix, gap_open, gap_extend, cube, width, threads,
                             _position_weights(position_weights_by_length, q, r),
                             *_group_options(query_group_ids, reference_group_ids, group_distances, q, r),
-                            *_sequence_weights(query_position_weights, reference_position_weights, position_weights_by_length, q, r), feature_offsets)
+                            *_sequence_weights(query_position_weights, reference_position_weights, position_weights_by_length, q, r), feature_offsets,
+                            query_penalties, reference_penalties)
 
 
 def _batch_integer(value, name, lower=0, upper=(1 << 31) - 1):
