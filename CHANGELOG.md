@@ -3,6 +3,16 @@
 All notable changes to `seqtree`. Dates are release dates. From 1.0.0 the project follows semantic
 versioning: breaking changes need a **major** bump.
 
+## 1.6.0
+
+- Let ranked targets share a control pool. Pass the pool once in `controls`, one
+  `control_groups` index per target, and in `control_excluded` the positions inside the
+  pool that the target does not compete against. A control aggregate counts pool keys at
+  or inside each radius, so it decomposes into the shared count less the excluded keys:
+  one scan of a pool now serves every target drawing on it, and the numbers are identical
+  to describing each target its own pool. Shared pools take no per-pool weights, and a
+  tapered control mass keeps the per-target path.
+
 ## 1.5.1
 
 - Add batched float64 gap-block scoring with residue-specific endpoint costs

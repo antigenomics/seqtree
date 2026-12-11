@@ -576,6 +576,18 @@ still represent the original paired reference key. Apply full-sequence
 identity exclusion in the distance producer by masking the appropriate keys
 with positive infinity. Zero-distance nonidentical keys remain visible.
 
+Targets whose competitors come from the same population may share it. Pass that
+population once in ``controls``, one ``control_groups`` index per target naming
+it, and in ``control_excluded`` the strictly increasing positions inside the pool
+that the target does not compete against. One scan of a shared pool then serves
+every target drawing on it, which is the difference between scanning a catalogue
+once per declared target and once per distinct restriction. The numbers are the
+same either way: a control aggregate counts pool keys at or inside each radius,
+so it decomposes into the shared count less the excluded keys, and the masses are
+unit counts rather than sums whose order could matter. Shared pools take no
+per-pool weights, ``control_exact_masks`` is then one mask per target over its
+pool, and a tapered control mass keeps the per-target path.
+
 For pool-specific exclusion, prepare ``target_exact_masks`` and
 ``control_exact_masks`` as flags aligned with their pools. An empty
 inner list leaves every key in that pool eligible. At reduction time provide
