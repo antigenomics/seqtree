@@ -1,6 +1,12 @@
 Roadmap
 =======
 
+Version 1.5.2 added ``SubstitutionMatrix.with_penalties(grid)``. A caller can
+supply search penalties while retaining the alignment similarities from the
+original matrix. The 1.6.0 source on ``master`` also supports ranked targets
+that share a control population and exclude different keys from it. The
+:doc:`gapblock` guide describes the shared-pool arguments.
+
 The core ships both engines, scope + budget search, built-in matrices (identity / BLOSUM62 / PAM250
 / PAM100 / structural) plus custom ones (Gram-distance penalty) with linear gaps, **position-aware
 scoring** (``PositionalMatrix``, for
