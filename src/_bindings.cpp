@@ -615,6 +615,20 @@ NB_MODULE(_core, m) {
             "non-negative penalties via the Gram / squared-distance transform "
             "s[a,a] + s[b,b] - 2*s[a,b] (clamped at 0). Row/column order must match the "
             "target alphabet's symbol order (see ``amino_acids()``).")
+        .def("with_penalties",
+             [](const SubstitutionMatrix& self, const std::vector<std::vector<int32_t>>& grid) {
+                 const size_t n = self.size();
+                 if (grid.size() != n) throw nb::value_error("penalty grid must match the matrix size");
+                 std::vector<int32_t> flat;
+                 flat.reserve(n * n);
+                 for (const auto& row : grid) {
+                     if (row.size() != n) throw nb::value_error("penalty grid must match the matrix size");
+                     flat.insert(flat.end(), row.begin(), row.end());
+                 }
+                 return self.with_penalties(std::move(flat));
+             }, nb::arg("grid"),
+             "Return a matrix with the same similarities and explicit nonnegative search penalties. "
+             "Use the same alphabet order as the original matrix and a zero diagonal.")
         .def("size", &SubstitutionMatrix::size,
              "Alphabet size this matrix scores over -- 24 for amino acids, 4 for nucleotides. A matrix must match the alphabet of the index it is used with.")
         .def(

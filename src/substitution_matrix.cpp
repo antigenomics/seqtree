@@ -1,6 +1,8 @@
 #include "seqtree/seqtree.hpp"
 
 #include <algorithm>
+#include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace seqtree {
@@ -47,6 +49,20 @@ SubstitutionMatrix SubstitutionMatrix::from_similarity(uint8_t size, const int32
         }
     }
     return m;
+}
+
+SubstitutionMatrix SubstitutionMatrix::with_penalties(std::vector<int32_t> penalties) const {
+    if (penalties.size() != size_t(size_) * size_ || size_ == 0)
+        throw std::invalid_argument("penalty grid must match the matrix size");
+    for (size_t i = 0; i < penalties.size(); ++i) {
+        if (penalties[i] < 0 || (i / size_ == i % size_ && penalties[i] != 0))
+            throw std::invalid_argument("penalties must be nonnegative and zero on the diagonal");
+    }
+    SubstitutionMatrix result;
+    result.size_ = size_;
+    result.sim_ = sim_;
+    result.pen_ = std::move(penalties);
+    return result;
 }
 
 SubstitutionMatrix SubstitutionMatrix::blosum62() {

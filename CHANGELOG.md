@@ -13,6 +13,10 @@ versioning: breaking changes need a **major** bump.
   to describing each target its own pool. Shared pools take no per-pool weights, and a
   tapered control mass keeps the per-target path.
 
+## 1.5.2
+
+- `SubstitutionMatrix.with_penalties(grid)` sets search penalties independently of the raw alignment similarities and preserves the original matrix.
+
 ## 1.5.1
 
 - Add batched float64 gap-block scoring with residue-specific endpoint costs

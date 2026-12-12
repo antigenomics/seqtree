@@ -180,3 +180,26 @@ def test_native_affine_validation_rechecks_python_snapshot(monkeypatch, field, v
     monkeypatch.setattr(gapblock, '_alignment_options', corrupt)
     with pytest.raises(ValueError):
         one_population(alignment_mode='local')
+
+
+def test_explicit_penalty_grid_preserves_alignment_scores():
+    import pytest
+    from seqtree import SubstitutionMatrix, amino_acids
+
+    symbols = amino_acids()
+    original = SubstitutionMatrix.blosum62()
+    costs = [[0 if a == b else 11 for b in symbols] for a in symbols]
+    matrix = original.with_penalties(costs)
+    assert original.penalty('A', 'C') != 11
+    for i, a in enumerate(symbols):
+        for j, b in enumerate(symbols):
+            assert matrix.similarity(a, b) == original.similarity(a, b)
+            assert matrix.penalty(a, b) == costs[i][j]
+    for invalid in [costs[:-1], [row[:-1] for row in costs]]:
+        with pytest.raises(ValueError, match="size"):
+            original.with_penalties(invalid)
+    for i, j, value in [(0, 0, 1), (0, 1, -1)]:
+        invalid = [row.copy() for row in costs]
+        invalid[i][j] = value
+        with pytest.raises(ValueError, match="nonnegative and zero"):
+            original.with_penalties(invalid)
