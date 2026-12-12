@@ -122,3 +122,74 @@ def test_control_bins_preserve_fortran_membership_and_exact_masks():
     assert not reduced[:, :, 4].any()
     with pytest.raises(ValueError, match="byte budget"):
         reducer.control_bins(distances, 0, radii, **identity, max_result_bytes=7)
+
+
+def _shared_case(seed, masked):
+    """One random (targets, shared pool, exclusions) case and its per-target equivalent."""
+    import random
+
+    rng = np.random.default_rng(seed)
+    random.seed(seed)
+    columns, rows = random.randint(6, 40), random.randint(1, 6)
+    pools = [sorted(random.sample(range(columns), random.randint(1, columns)))
+             for _ in range(random.randint(1, 3))]
+    case = dict(targets=[], per_target=[], groups=[], excluded=[],
+                target_masks=[], per_target_masks=[], shared_masks=[],
+                reference_identity=[random.randrange(4) for _ in range(columns)],
+                query_identity=[random.randrange(4) for _ in range(rows)])
+    for _ in range(random.randint(1, 5)):
+        target = sorted(random.sample(range(columns), random.randint(0, 5)))
+        case["targets"].append(target)
+        case["target_masks"].append([masked and random.random() < .3 for _ in target])
+        index = random.randrange(len(pools))
+        keys = pools[index]
+        dropped = sorted(random.sample(range(len(keys)), random.randint(0, len(keys) // 2)))
+        case["groups"].append(index)
+        case["excluded"].append(dropped)
+        case["per_target"].append([k for i, k in enumerate(keys) if i not in set(dropped)])
+        mask = [masked and random.random() < .3 for _ in keys]
+        case["shared_masks"].append(mask)
+        case["per_target_masks"].append([m for i, m in enumerate(mask) if i not in set(dropped)])
+    # Rounded distances so that ties, which define how many distinct radii a target has,
+    # actually occur; infinities exercise the masked-key path.
+    distances = np.round(rng.random((rows, columns)) * 4, 1)
+    distances[rng.random(distances.shape) < .06] = np.inf
+    return pools, case, np.ascontiguousarray(distances)
+
+
+@pytest.mark.parametrize("masked", [False, True])
+@pytest.mark.parametrize("distinct", [False, True])
+def test_shared_control_pool_reduces_to_the_same_numbers(masked, distinct):
+    """One scan of a shared pool must give what one scan per target gives, bit for bit.
+
+    A control aggregate counts pool keys at or inside each radius, so it decomposes into
+    the shared count less the keys a target does not compete against. The masses are unit
+    counts, so the subtraction is exact rather than merely close.
+    """
+    for seed in range(60):
+        pools, case, distances = _shared_case(seed, masked)
+        identity = dict(query_identity=case["query_identity"],
+                        reference_identity=case["reference_identity"])
+        separate = RankedNeighborhood(
+            case["targets"], case["per_target"], target_exact_masks=case["target_masks"],
+            control_exact_masks=case["per_target_masks"])
+        shared = RankedNeighborhood(
+            case["targets"], pools, target_exact_masks=case["target_masks"],
+            control_exact_masks=case["shared_masks"], control_groups=case["groups"],
+            control_excluded=case["excluded"])
+        assert np.array_equal(np.asarray(separate.reduce(distances, distinct=distinct, **identity)),
+                              np.asarray(shared.reduce(distances, distinct=distinct, **identity))), seed
+
+
+def test_shared_control_pool_rejects_what_it_cannot_honour():
+    targets, pools = [[0, 1], [2, 3]], [[0, 1, 2, 3]]
+    with pytest.raises(ValueError):  # one index per target
+        RankedNeighborhood(targets, pools, control_groups=[0])
+    with pytest.raises(ValueError):  # the index must name a pool
+        RankedNeighborhood(targets, pools, control_groups=[0, 1])
+    with pytest.raises(ValueError):  # positions live inside the pool
+        RankedNeighborhood(targets, pools, control_groups=[0, 0], control_excluded=[[4], []])
+    with pytest.raises(ValueError):  # and are strictly increasing
+        RankedNeighborhood(targets, pools, control_groups=[0, 0], control_excluded=[[1, 1], []])
+    with pytest.raises(ValueError):  # a shared pool has no per-target weight vector
+        RankedNeighborhood(targets, pools, control_groups=[0, 0], control_weights=[None])

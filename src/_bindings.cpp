@@ -1052,14 +1052,26 @@ NB_MODULE(_core, m) {
 Prepare aligned target and competitor pools of strictly increasing reference indices.
 Supply optional per-key weights as already normalized masses, or None for a uniform pool.
 Target width fixes the maximum of one and ceil(log(width)) ranks, or zero for an empty target.
+
+Targets whose competitors come from the same pool may share it. Pass that pool once in
+``controls``, one ``control_groups`` index per target naming it, and in ``control_excluded``
+the strictly increasing positions within the pool that the target does not compete against.
+One scan of a shared pool then serves every target drawing on it, which is the difference
+between scanning a catalogue once per declared target and once per distinct restriction.
+The result is identical either way: a control aggregate counts pool keys at or inside each
+radius, so it decomposes into the shared count less the excluded keys. Shared pools take no
+per-pool weights, and ``control_exact_masks`` is then one mask per target over its pool.
 )doc")
         .def(nb::init<RankedNeighborhood::Pools, RankedNeighborhood::Pools, RankedNeighborhood::Weights,
-                     RankedNeighborhood::Weights, RankedNeighborhood::ExactMasks, RankedNeighborhood::ExactMasks>(),
+                     RankedNeighborhood::Weights, RankedNeighborhood::ExactMasks, RankedNeighborhood::ExactMasks,
+                     RankedNeighborhood::PoolIndex, RankedNeighborhood::Excluded>(),
              nb::arg("targets"), nb::arg("controls"), nb::kw_only(),
              nb::arg("target_weights") = RankedNeighborhood::Weights{},
              nb::arg("control_weights") = RankedNeighborhood::Weights{},
              nb::arg("target_exact_masks") = RankedNeighborhood::ExactMasks{},
-             nb::arg("control_exact_masks") = RankedNeighborhood::ExactMasks{})
+             nb::arg("control_exact_masks") = RankedNeighborhood::ExactMasks{},
+             nb::arg("control_groups") = RankedNeighborhood::PoolIndex{},
+             nb::arg("control_excluded") = RankedNeighborhood::Excluded{})
         .def_prop_ro("rank_offsets", &RankedNeighborhood::rank_offsets,
                      "Prefix offsets for each target's fixed rank slots.")
         .def("reduce", &reduce_ranked, nb::arg("distances"), nb::kw_only(), nb::arg("distinct") = false,
