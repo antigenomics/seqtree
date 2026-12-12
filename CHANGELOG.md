@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.2
+
+- `SubstitutionMatrix.with_penalties(grid)` sets search penalties independently of the raw alignment similarities and preserves the original matrix.
+
+
 All notable changes to `seqtree`. Dates are release dates. From 1.0.0 the project follows semantic
 versioning: breaking changes need a **major** bump.
 
