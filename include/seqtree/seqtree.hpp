@@ -60,6 +60,8 @@ public:
     // squared-distance transform pen[a][b] = sim[a][a] + sim[b][b] - 2*sim[a][b]. The raw
     // similarity is kept too.
     static SubstitutionMatrix from_similarity(uint8_t size, const int32_t* sim);
+    // Copy the matrix with explicit row-major search penalties, retaining its raw similarities.
+    SubstitutionMatrix with_penalties(std::vector<int32_t> penalties) const;
 
     uint8_t size() const { return size_; }
     int32_t penalty(uint8_t a, uint8_t b) const { return pen_[a * size_ + b]; }
