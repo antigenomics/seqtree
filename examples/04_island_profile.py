@@ -136,7 +136,7 @@ def main():
         p = recall_at_fpr(pf_pos, pf_neg, fpr)
         print(f"  {100*fpr:>10.4f}%{100*m:>19.1f}%{100*p:>15.1f}%   {label}")
 
-    print(f"\n  Twenty held-out members is far too few to call a winner from -- one sequence moves")
+    print("\n  Twenty held-out members is far too few to call a winner from -- one sequence moves")
     print("  a cell by 5 points. The direction is what to take away, and the measured verdict over")
     print("  108 real islands is: no significant difference at the per-epitope cutoff")
     print("  (+0.93 [-0.80, +2.79]), and +10.90 [+7.69, +14.21] at the repertoire cutoff.")

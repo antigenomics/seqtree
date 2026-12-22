@@ -23,8 +23,6 @@ versioning: breaking changes need a **major** bump.
   and position weights. The endpoint scorer preserves fractional costs through
   gap placement and returns floating-point distances.
 
-## Unreleased
-
 ## 1.5.0
 
 - Apply pool-specific exact-hit masks within fixed ranked target and control pools.

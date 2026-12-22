@@ -1,4 +1,3 @@
-import seqtree
 from seqtree import layout, pmhc
 
 # The Dolton et al. (Cell 2023) HLA-A*02:01 cross-reactive trio (shared central motif

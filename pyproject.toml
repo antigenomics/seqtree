@@ -25,6 +25,8 @@ dependencies = []
 # biopython is the ORACLE for seqtree.pairwise (NW/SW) -- a test-only dependency.
 # seqtree itself has no runtime dependencies and must never import it.
 test = ["pytest>=7.4", "pytest-cov>=4.1", "biopython>=1.81"]
+# ruff is PINNED and the rule set is DECLARED below -- keep this in step with ci.yml.
+dev = ["ruff==0.17.8"]
 bench = ["huggingface_hub"]
 docs = ["sphinx>=7", "pydata-sphinx-theme>=0.15"]
 control = ["huggingface_hub"]  # only needed to download controls larger than the bundled subset
@@ -34,6 +36,21 @@ pmhc = ["huggingface_hub"]     # only needed to fetch the isalgo/pmhc_data epito
 Homepage = "https://github.com/antigenomics/seqtree"
 Repository = "https://github.com/antigenomics/seqtree"
 Documentation = "https://antigenomics.github.io/seqtree/"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+# The build tree and the attic are not source.
+exclude = ["attic", "build", "dist", "tmp"]
+
+[tool.ruff.lint]
+# DECLARED, not inherited, and the same set arda, mirpy and vdjtools gate on. ruff's defaults
+# move between releases -- the sibling repos each recorded a green tree turning red on somebody
+# else's release note -- so the rules live here and widen deliberately.
+select = ["E4", "E7", "E9", "F"]
+# Paired short statements, `l`/`O` as loop-local scalars, and a lambda bound to a name in a test
+# are house style across all four repos, not defects.
+ignore = ["E701", "E702", "E741", "E731"]
 
 [tool.scikit-build]
 wheel.packages = ["python/seqtree"]

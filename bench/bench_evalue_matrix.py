@@ -32,7 +32,7 @@ import seqtree as st
 from seqtree.evalue import _poisson_sf
 
 from bench_evalue import bh_reject
-from bench_gnuplot import mutate, render, style, vdjdb_cdr3
+from bench_gnuplot import render, style, vdjdb_cdr3
 
 AA = "ACDEFGHIKLMNPQRSTVWY"
 # Search scope conditions: pure-substitution and substitution+single-indel budgets.
@@ -103,7 +103,7 @@ def main():
 
     # build controls and precompute n_control[qset][ctrl][scope]
     controls = {c: st.Index.build(load_cache(CONTROLS[c]), alphabet="aa") for c in ctrl_names}
-    print(f"# controls: " + ", ".join(f"{c}={len(controls[c]):,}" for c in ctrl_names), flush=True)
+    print("# controls: " + ", ".join(f"{c}={len(controls[c]):,}" for c in ctrl_names), flush=True)
     n_ctrl = {qs: {c: {} for c in ctrl_names} for qs in qsets}
     for qs, qq in qsets.items():
         for c in ctrl_names:
@@ -119,7 +119,7 @@ def main():
         for qs, qq in qsets.items():
             for lbl, kw in SCOPES:
                 n_tgt[r][qs][lbl] = neighbour_counts(refs[r], qq, kw, args.threads)
-    print(f"# reference sizes: " + ", ".join(f"{r}={len(refs[r])}" for r in REF_SETS), flush=True)
+    print("# reference sizes: " + ", ".join(f"{r}={len(refs[r])}" for r in REF_SETS), flush=True)
 
     # assemble table
     print("\nref\tquery\tcontrol\tscope\tN\tM\tmean_nbr\tmedian_E\tfracSig_E<1\tfracSig_BH<0.05")

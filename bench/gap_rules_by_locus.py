@@ -54,7 +54,6 @@ import gzip
 import pathlib
 import random
 import statistics
-import sys
 import time
 
 import seqtree
@@ -370,7 +369,7 @@ def main():
     exceptions = [a for a in order if man_by_arm[a][i_pos] < man_by_arm[a][0]]
     print(f"\n  Constraining the block cuts invented similarity by {ratios[lo_arm]:.1f}x "
           f"({lo_arm[0]} {lo_arm[1]}) to {ratios[hi_arm]:.1f}x ({hi_arm[0]} {hi_arm[1]}).")
-    print(f"  positions_prior((3,4,-4,-3)) -- what mir.distances.aligner hardcodes for every locus")
+    print("  positions_prior((3,4,-4,-3)) -- what mir.distances.aligner hardcodes for every locus")
     print(f"  -- is {pos_pen[worst]:.1f}x worse than a pinned centre on {worst[0]} {worst[1]}.")
     if exceptions:
         e = ", ".join(f"{a[0]} {a[1]}" for a in exceptions)

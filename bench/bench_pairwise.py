@@ -21,7 +21,7 @@ import random
 import time
 
 import seqtree
-from seqtree.pairwise import dist_matrix, score, score_matrix
+from seqtree.pairwise import dist_matrix, score_matrix
 
 AA = "ACDEFGHIKLMNPQRSTVWY"
 
@@ -101,7 +101,7 @@ def main() -> None:
     d = dist_matrix(xs, xs, mat, gap_open=go, gap_extend=ge, threads=0)
     dt = time.perf_counter() - t
     print(f"\n  dist_matrix (200 x 200 germline-length): {dt*1000:.0f} ms")
-    print(f"    d = s(a,a) + s(b,b) - 2*s(a,b); self-scores taken once per sequence, not per pair.")
+    print("    d = s(a,a) + s(b,b) - 2*s(a,b); self-scores taken once per sequence, not per pair.")
     print(f"    diagonal is zero: {all(d[i, i] == 0 for i in range(len(xs)))}")
 
 

@@ -51,7 +51,8 @@ def test_paired_failure_cleanup_and_snapshot(base):
 
 
 def test_paired_callbacks_serial_and_invalid_query_cleanup():
-    import threading,time
+    import threading
+    import time
     a=Index.build(['AAAA']*3,alphabet='nt');b=Index.build(['CCCC']*4,alphabet='nt')
     p=SearchParams(max_subs=4);active=0;workers=set()
     def consume(start,stop,x,y):
@@ -68,7 +69,10 @@ def test_paired_callbacks_serial_and_invalid_query_cleanup():
 
 
 def test_paired_peak_memory_does_not_retain_first_chain_population():
-    import json,os,subprocess,sys
+    import json
+    import os
+    import subprocess
+    import sys
     if sys.platform=='win32':
         pytest.skip('resource.ru_maxrss unavailable; primitive ownership and caps tested above')
     code='''import json,resource,sys

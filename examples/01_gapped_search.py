@@ -75,7 +75,7 @@ def main():
           f"{len(gapped)} of them length-different")
 
     # An indel costs gap_open = 28, so gapped hits never top a score-sorted list. Show them.
-    print(f"\n  best length-different hits (invisible to the Hamming ball):")
+    print("\n  best length-different hits (invisible to the Hamming ball):")
     print(f"  {'reference':<16}{'score':>7}{'block len':>11}{'block pos':>11}{'planted':>9}")
     for r, score, d, pos in gapped[:8]:
         print(f"  {r:<16}{score:>7}{d:>11}{pos:>11}{'yes' if r in family else '':>9}")

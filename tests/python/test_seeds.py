@@ -119,7 +119,7 @@ def test_median_seed_evalue_crosses_one_at_k6(k, lo, hi):
 def test_seeds_reject_bad_arguments():
     import pytest
 
-    from seqtree.seeds import SeedIndex, core_kmers
+    from seqtree.seeds import core_kmers
 
     with pytest.raises(ValueError, match="k must be"):
         core_kmers("CASSLGQAYEQYF", 0)

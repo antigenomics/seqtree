@@ -7,7 +7,7 @@ anchor positions and search anchor-masked k-mers. Anchor positions are parametri
 (presets per class, overridable); ``MASK``/``GAP`` are spare symbols in the
 amino-acid alphabet so masked positions are first-class characters.
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 MASK = "X"  # anchor / TCR-facing wildcard (a real symbol in the AA alphabet)
 GAP = "B"   # neutral gap-pad for fixed-width class-I frames

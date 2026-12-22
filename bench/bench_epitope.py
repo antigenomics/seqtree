@@ -167,7 +167,6 @@ def main():
     ap.add_argument("--out", default="bench/figures")
     args = ap.parse_args()
 
-    rng = random.Random(args.seed)
     if not os.path.exists(args.control):
         raise SystemExit(f"control cache {args.control} missing -- run bench/gen_olga.py first")
     control = st.Index.build(load_cache(args.control), alphabet="aa")
